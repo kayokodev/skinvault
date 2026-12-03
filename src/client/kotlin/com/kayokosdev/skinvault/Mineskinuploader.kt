@@ -36,7 +36,7 @@ object MineSkinUploader {
     private val logger = LoggerFactory.getLogger("SkinVault/MineSkin")
 
     private const val BASE_URL         = "https://api.mineskin.org"
-    private const val USER_AGENT       = "SkinVault/0.1.0"
+    private const val USER_AGENT       = "SkinVault/0.1.1"
     private const val MAX_FILE_BYTES   = 256 * 1024
     private const val MAX_NAME_LENGTH  = 20
     private const val POLL_INTERVAL_MS = 2_000L
