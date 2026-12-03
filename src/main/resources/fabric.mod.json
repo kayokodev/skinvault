@@ -5,7 +5,7 @@
   "name": "SkinVault",
   "description": "Client-side skin manager mod.",
   "authors": [
-    "simonov"
+    "kayoko~"
   ],
   "icon": "icon.png",
   "contact": {},
@@ -14,7 +14,7 @@
   "entrypoints": {
     "client": [
       {
-        "value": "com.simonov.skinvault.SkinVaultClient",
+        "value": "com.kayokosdev.skinvault.SkinVaultClient",
         "adapter": "kotlin"
       }
     ]
