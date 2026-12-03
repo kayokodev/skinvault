@@ -1,4 +1,4 @@
-package com.simonov.skinvault
+package com.kayokosdev.skinvault
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString

@@ -1,4 +1,4 @@
-package com.simonov.skinvault
+package com.kayokosdev.skinvault
 
 import com.mojang.blaze3d.platform.InputConstants
 import net.fabricmc.api.ClientModInitializer

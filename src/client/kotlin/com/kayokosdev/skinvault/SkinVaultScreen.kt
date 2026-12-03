@@ -1,4 +1,4 @@
-package com.simonov.skinvault
+package com.kayokosdev.skinvault
 
 import io.wispforest.owo.ui.base.BaseOwoScreen
 import io.wispforest.owo.ui.component.LabelComponent
@@ -12,15 +12,17 @@ import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.client.Minecraft
+import org.lwjgl.system.MemoryStack
+import org.lwjgl.util.tinyfd.TinyFileDialogs
 import org.slf4j.LoggerFactory
+import java.nio.file.Path
+import java.util.concurrent.CompletionException
 
 class SkinVaultScreen(parent: Screen?) : BaseOwoScreen<FlowLayout>() {
 
     private val skinList = mutableListOf<SkinStorage.SkinEntry>()
     private var isFormOpen = false
 
-    // FIX: track the entry being edited by reference instead of by list index.
-    // An index can go stale after a delete and make a save overwrite the wrong skin.
     private var editingEntry: SkinStorage.SkinEntry? = null
     private var searchQuery = ""
 
@@ -33,6 +35,10 @@ class SkinVaultScreen(parent: Screen?) : BaseOwoScreen<FlowLayout>() {
     private lateinit var popupUrlField: io.wispforest.owo.ui.component.TextBoxComponent
     private lateinit var popupConfirmBtn: FlowLayout
     private lateinit var popupErrorLabel: LabelComponent
+    private lateinit var statusLabel: LabelComponent
+
+    private var uploading = false
+    private var closed = false
 
     private companion object {
         val logger = LoggerFactory.getLogger("SkinVault/Screen")
@@ -93,10 +99,22 @@ class SkinVaultScreen(parent: Screen?) : BaseOwoScreen<FlowLayout>() {
         val searchBtn = createIconButton("icon_search.png", NAVY_ACCENT) { doSearch() }
         searchBtn.margins(Insets.right(GAP))
 
+        val uploadBtn = createFlatButton("Upload", Sizing.fixed(50), Sizing.fixed(BUTTON_H), NAVY_ACCENT) {
+            chooseAndUpload()
+        }
+        uploadBtn.margins(Insets.right(GAP))
+
         searchRow.child(searchBarRef)
         searchRow.child(searchBtn)
+        searchRow.child(uploadBtn)
         searchRow.child(createIconButton("icon_plus.png", NAVY_ACCENT) { openPopup(editEntry = null) })
         contentContainer.child(searchRow)
+
+        statusLabel = UIComponents.label(Component.empty())
+            .color(Color.ofArgb(DIM_COLOR))
+        statusLabel.horizontalSizing(Sizing.fill(100))
+        statusLabel.margins(Insets.bottom(GAP))
+        contentContainer.child(statusLabel)
 
         popupFrameContainer = UIContainers.verticalFlow(Sizing.fill(100), Sizing.content()) as FlowLayout
         contentContainer.child(popupFrameContainer)
@@ -147,6 +165,105 @@ class SkinVaultScreen(parent: Screen?) : BaseOwoScreen<FlowLayout>() {
             return true
         }
         return super.keyPressed(input)
+    }
+
+    override fun removed() {
+        closed = true
+        super.removed()
+    }
+
+    // ── MineSkin upload ───────────────────────────────────────────────────
+
+    /** Dragging a .png onto the window uploads it, same as the Upload button. */
+    override fun onFilesDrop(files: List<Path>) {
+        val png = files.firstOrNull { it.fileName.toString().endsWith(".png", ignoreCase = true) }
+        if (png == null) {
+            setStatus("Drop a .png skin file.", ERROR_COLOR)
+            return
+        }
+        startUpload(png)
+    }
+
+    private fun chooseAndUpload() {
+        val picked = pickPngFile() ?: return
+        startUpload(picked)
+    }
+
+    private fun pickPngFile(): Path? {
+        return try {
+            MemoryStack.stackPush().use { stack ->
+                val filters = stack.mallocPointer(1)
+                filters.put(stack.UTF8("*.png"))
+                filters.flip()
+                val result = TinyFileDialogs.tinyfd_openFileDialog(
+                    "Select a skin (PNG)", "", filters, "PNG skin files", false
+                )
+                result?.let { Path.of(it) }
+            }
+        } catch (e: Throwable) {
+            logger.warn("Could not open a file dialog: {}", e.toString())
+            setStatus("Couldn't open a file dialog. Drag a PNG onto this window instead.", ERROR_COLOR)
+            null
+        }
+    }
+
+    private fun startUpload(path: Path) {
+        if (uploading) {
+            setStatus("An upload is already in progress.", DIM_COLOR)
+            return
+        }
+        val settings = SkinVaultConfig.load()
+        if (settings.apiKey.isEmpty()) {
+            setStatus("No MineSkin API key set. Add it to config/skinvault/config.json.", ERROR_COLOR)
+            return
+        }
+
+        val name = path.fileName.toString().substringBeforeLast('.').take(MAX_CHARS).ifBlank { "Uploaded skin" }
+        uploading = true
+        setStatus("Uploading \"$name\" to MineSkin...", DIM_COLOR)
+
+        MineSkinUploader.upload(path, name, settings).whenComplete { skin, error ->
+            // The upload runs on a background thread; UI and skin list belong to the client thread.
+            Minecraft.getInstance().execute { finishUpload(skin, error) }
+        }
+    }
+
+    private fun finishUpload(skin: UploadedSkin?, error: Throwable?) {
+        uploading = false
+
+        if (skin == null) {
+            val cause = if (error is CompletionException) error.cause ?: error else error
+            val message = if (cause is MineSkinException) {
+                cause.message ?: "Upload failed."
+            } else {
+                logger.error("Unexpected error during MineSkin upload", cause)
+                "Upload failed unexpectedly. See the log for details."
+            }
+            if (!closed) setStatus(message, ERROR_COLOR)
+            return
+        }
+
+        val entry = SkinStorage.SkinEntry(skin.name, skin.textureUrl)
+
+        if (closed) {
+            // This screen is gone; update the saved file directly so the skin isn't lost.
+            val stored = SkinStorage.load()
+            stored.add(entry)
+            SkinStorage.save(stored)
+            return
+        }
+
+        skinList.add(entry)
+        SkinStorage.save(skinList)
+        searchQuery = ""
+        searchBarRef.value = ""
+        refreshSkinButtons()
+        setStatus("Uploaded \"${skin.name}\". Click it in the list to apply.", DIM_COLOR)
+    }
+
+    private fun setStatus(text: String, color: Int) {
+        statusLabel.text(Component.literal(text))
+        statusLabel.color(Color.ofArgb(color))
     }
 
     private fun doSearch() {
